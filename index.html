@@ -1,0 +1,856 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>卒論の進み具合</title>
+<meta name="description" content="Wordファイルを読み込むだけで、卒論の字数と章ごとの進み具合がわかります。">
+<meta name="theme-color" content="#2F6B4F">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="卒論">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/zen-old-mincho@5/japanese-700.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/zen-kaku-gothic-new@5/japanese-400.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/zen-kaku-gothic-new@5/japanese-700.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<style>
+  :root{
+    --paper:#F4F6F3;
+    --sheet:#FFFFFF;
+    --rule:#2F6B4F;        /* 原稿用紙の緑罫 */
+    --rule-soft:#BFD3C6;
+    --ink:#1D2B4A;         /* ブルーブラックのインク */
+    --ink-soft:#5C6780;
+    --marker:#F3D54E;      /* 蛍光ペン */
+    --warn:#B5452F;
+    --mincho:"Zen Old Mincho","Hiragino Mincho ProN","Yu Mincho",serif;
+    --gothic:"Zen Kaku Gothic New","Hiragino Sans","Yu Gothic",system-ui,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{
+    margin:0;background:var(--paper);color:var(--ink);
+    font-family:var(--gothic);font-size:16px;line-height:1.75;
+    padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  }
+  main{max-width:680px;margin:0 auto;padding:28px 20px 120px}
+  h1,h2{font-family:var(--mincho);font-weight:700;letter-spacing:.04em;margin:0}
+  h2{font-size:1.25rem;margin-bottom:14px;display:flex;align-items:baseline;gap:12px}
+  h2 small{font-family:var(--gothic);font-weight:400;font-size:.8rem;color:var(--ink-soft);letter-spacing:0}
+  section{margin-top:44px}
+  button,input,textarea{font:inherit;color:inherit}
+  button{cursor:pointer}
+  :focus-visible{outline:3px solid var(--marker);outline-offset:2px;border-radius:4px}
+
+  /* ヘッダー */
+  .top{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}
+  .title{font-size:1.05rem;color:var(--ink-soft);font-family:var(--gothic);font-weight:400;letter-spacing:0}
+  .title button{background:none;border:0;padding:0;color:inherit;text-decoration:underline dotted;text-underline-offset:4px}
+  .deadline{text-align:right;font-size:.9rem;color:var(--ink-soft);line-height:1.4}
+  .deadline b{display:block;font-family:var(--mincho);font-size:2rem;color:var(--ink);line-height:1.1}
+  .deadline.urgent b{color:var(--warn)}
+  .deadline b.past{font-size:1.1rem;font-family:var(--gothic);margin-bottom:2px}
+
+  /* ヒーロー：字数と原稿用紙 */
+  .count{margin-top:26px;font-family:var(--mincho);line-height:1}
+  .count .now{font-size:clamp(3.4rem,15vw,5.2rem);letter-spacing:.01em}
+  .count .of{font-size:1.15rem;color:var(--ink-soft);margin-left:6px}
+  .meta{margin-top:12px;color:var(--ink-soft);font-size:.95rem}
+  .meta .note{font-size:.85rem}
+  .meta strong{color:var(--ink);background:linear-gradient(transparent 58%,var(--marker) 58%);font-weight:700;padding:0 2px}
+
+  .sheets{margin-top:22px;display:grid;grid-template-columns:repeat(9,1fr);gap:7px}
+  .s{aspect-ratio:3/4;background:var(--sheet);border:1.5px solid var(--rule-soft);border-radius:2px;position:relative;overflow:hidden}
+  .s::before{ /* 罫線 */
+    content:"";position:absolute;inset:3px;
+    background:
+      repeating-linear-gradient(90deg,transparent 0 calc(20% - 1px),var(--rule-soft) calc(20% - 1px) 20%),
+      repeating-linear-gradient(0deg,transparent 0 calc(12.5% - 1px),var(--rule-soft) calc(12.5% - 1px) 12.5%);
+    opacity:.8
+  }
+  .s i{position:absolute;left:0;right:0;top:0;height:0;background:var(--rule);transition:height .5s cubic-bezier(.3,.7,.2,1)}
+  .s.full{border-color:var(--rule)}
+  .s.over i{background:var(--ink)}
+  .sheets-cap{margin-top:10px;font-size:.85rem;color:var(--ink-soft)}
+
+  /* 読み込み */
+  .drop{
+    margin-top:34px;display:block;border:2px dashed var(--rule-soft);border-radius:10px;
+    background:var(--sheet);padding:22px 18px;text-align:center;transition:border-color .2s,background .2s
+  }
+  .drop.over{border-color:var(--rule);background:#EAF2EC}
+  .drop input{position:absolute;opacity:0;width:1px;height:1px}
+  .btn{display:inline-block;background:var(--rule);color:#fff;border:0;border-radius:999px;padding:11px 26px;font-weight:700}
+  .btn:hover{background:#255940}
+  .drop p{margin:10px 0 0;font-size:.82rem;color:var(--ink-soft);line-height:1.6}
+  .status{min-height:1.6em;margin-top:10px;font-size:.9rem}
+  .status.err{color:var(--warn)}
+  .manual{margin-top:14px;font-size:.88rem;color:var(--ink-soft);display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap}
+  .field{border:1.5px solid var(--rule-soft);border-radius:6px;background:var(--sheet);padding:6px 10px;width:8.5em}
+  .ghost{background:none;border:1.5px solid var(--rule);color:var(--rule);border-radius:999px;padding:5px 16px;font-weight:700;font-size:.88rem}
+
+  /* 章 */
+  .chapters{list-style:none;margin:0;padding:0}
+  .ch{padding:12px 0;border-bottom:1px solid var(--rule-soft)}
+  .ch:first-child{border-top:1px solid var(--rule-soft)}
+  .ch-row{display:flex;justify-content:space-between;gap:12px;align-items:baseline}
+  .ch-name{font-weight:700;overflow-wrap:anywhere}
+  .ch-num{white-space:nowrap;font-size:.9rem;color:var(--ink-soft)}
+  .ch-num b{color:var(--ink);font-size:1rem}
+  .ch-num button{background:none;border:0;padding:0;color:var(--ink-soft);text-decoration:underline dotted;text-underline-offset:3px}
+  .bar{margin-top:8px;height:8px;background:#E3EAE5;border-radius:4px;overflow:hidden}
+  .bar i{display:block;height:100%;background:var(--rule);border-radius:4px;transition:width .5s}
+  .bar.done i{background:var(--ink)}
+  .stats{display:flex;gap:28px;margin-top:18px;flex-wrap:wrap}
+  .stats div{font-size:.85rem;color:var(--ink-soft)}
+  .stats b{display:block;font-family:var(--mincho);font-size:1.6rem;color:var(--ink);line-height:1.2}
+  .empty{color:var(--ink-soft);font-size:.92rem;background:var(--sheet);border-radius:8px;padding:16px}
+
+  /* グラフ */
+  .chart{background:var(--sheet);border-radius:10px;padding:14px 10px 6px}
+  .chart svg{display:block;width:100%;height:auto}
+  .chart text{font-family:var(--gothic);font-size:12px;fill:var(--ink-soft)}
+
+  /* やること */
+  .todo{list-style:none;margin:0;padding:0}
+  .todo li{display:flex;align-items:center;gap:12px;padding:9px 0;border-bottom:1px solid var(--rule-soft)}
+  .todo label{flex:1;display:flex;gap:12px;align-items:center;cursor:pointer}
+  .todo input[type=checkbox]{appearance:none;width:22px;height:22px;border:2px solid var(--rule);border-radius:5px;flex:none;display:grid;place-items:center;margin:0;background:var(--sheet)}
+  .todo input[type=checkbox]:checked{background:var(--rule)}
+  .todo input[type=checkbox]:checked::after{content:"";width:6px;height:11px;border:solid #fff;border-width:0 2.5px 2.5px 0;transform:translateY(-1px) rotate(45deg)}
+  .todo li.done span{color:var(--ink-soft);text-decoration:line-through}
+  .del{background:none;border:0;color:var(--ink-soft);font-size:1.2rem;line-height:1;padding:4px 8px}
+  .add{display:flex;gap:8px;margin-top:12px}
+  .add .field{flex:1;width:auto}
+
+  textarea.field{width:100%;min-height:96px;resize:vertical;line-height:1.7}
+  .memos{margin-top:14px;font-size:.88rem;color:var(--ink-soft)}
+  .memos p{margin:6px 0;white-space:pre-wrap}
+  .memos time{color:var(--rule);font-weight:700;margin-right:8px}
+
+  details{margin-top:44px;background:var(--sheet);border-radius:10px;padding:4px 16px}
+  summary{cursor:pointer;padding:12px 0;font-weight:700}
+  .set{display:grid;gap:14px;padding:4px 0 18px}
+  .set label{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:.92rem}
+  .set .row{display:flex;gap:10px;flex-wrap:wrap}
+  footer{margin-top:28px;font-size:.78rem;color:var(--ink-soft);text-align:center}
+
+  .toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translate(-50%,20px);opacity:0;background:var(--ink);color:#fff;padding:10px 20px;border-radius:999px;font-size:.9rem;transition:.3s;pointer-events:none;white-space:nowrap}
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+
+
+  /* 章の小見出し（折りたたみ） */
+  .ch-tog{background:none;border:0;padding:0 0 0 16px;text-align:left;display:block;flex:1;min-width:0;line-height:1.55;position:relative}
+  .caret{position:absolute;left:0;top:.55em;width:0;height:0;border-left:6px solid var(--rule);border-top:4.5px solid transparent;border-bottom:4.5px solid transparent;transition:transform .2s}
+  .ch-tog[aria-expanded="true"] .caret{transform:rotate(90deg)}
+  .ch-tog .tag{margin-left:8px;vertical-align:2px}
+  .tag{display:inline-block;font-family:var(--gothic);font-size:.78rem;font-weight:700;line-height:1;padding:4px 7px;border-radius:3px;white-space:nowrap;letter-spacing:.02em}
+  .early-tag{background:#FBF1C0;color:#6B5A10}
+  .cm-tag{border:1px solid var(--warn);color:var(--warn);font-weight:400}
+  .ch.early .bar i{min-width:3px}
+  .subs{margin:10px 0 2px 14px;border-left:2px solid var(--rule-soft);padding-left:12px}
+  .subs ul{list-style:none;margin:0;padding:0}
+  .subs li{display:flex;justify-content:space-between;gap:12px;font-size:.88rem;padding:3px 0;color:var(--ink)}
+  .subs li span:first-child{overflow-wrap:anywhere}
+  .subs li span:last-child{white-space:nowrap;color:var(--ink-soft)}
+  .subs li b{color:var(--ink);font-weight:700}
+  .subs li.sub-lead span:first-child,.subs li.sub-empty span:first-child{color:var(--ink-soft)}
+  .subs p{margin:0;font-size:.85rem;color:var(--ink-soft)}
+  .stats b small{font-family:var(--gothic);font-size:.78rem;font-weight:400;color:var(--ink-soft);margin-left:4px}
+
+  /* 先生のコメント（朱書きの付箋） */
+  .cms{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+  .cm{background:var(--sheet);border-radius:8px;padding:12px 14px 10px;border-left:3px solid var(--warn)}
+  .cm.done{border-left-color:var(--rule-soft);opacity:.72}
+  .cm-where{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:.8rem;color:var(--ink-soft)}
+  .cm-ch{overflow-wrap:anywhere}
+  .todo-tag{background:#F6E1DB;color:var(--warn)}
+  .done-tag{background:#E3EAE5;color:var(--rule)}
+  .cm-anchor{margin-top:6px;font-size:.85rem;color:var(--ink-soft)}
+  .cm-anchor mark{background:linear-gradient(transparent 55%,var(--marker) 55%);color:var(--ink);padding:0 2px}
+  .cm-body{margin:6px 0 4px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7}
+  .cm-by{font-size:.78rem;color:var(--ink-soft);text-align:right}
+  .cm-reply{margin-top:8px;padding:6px 0 0 12px;border-top:1px dashed var(--rule-soft)}
+  .cm-reply .cm-body{font-size:.9rem}
+  .hint{margin:12px 0 0;font-size:.82rem;color:var(--ink-soft);background:var(--sheet);border-radius:8px;padding:10px 12px;line-height:1.65}
+  .cm-note{font-size:.8rem;color:var(--ink-soft);margin:10px 0 0}
+
+  @media (max-width:420px){ .sheets{gap:5px} }
+  @media (min-width:700px){ .sheets{grid-template-columns:repeat(15,1fr);gap:6px} }
+
+  /* スマホで押しやすい大きさ（見た目はそのまま、押せる範囲を44px以上に） */
+  .ch{padding:2px 0 12px}
+  .ch.pre{padding:12px 0}
+  .ch-tog{padding-top:10px;padding-bottom:10px;min-height:44px}
+  .caret{top:calc(10px + .55em)}
+  .ch-num button{padding:12px 6px;margin:-12px -4px -12px -2px;min-width:44px}
+  .title button{padding:8px 0;margin:-8px 0}
+  .todo li{padding:2px 0;min-height:48px}
+  .todo label{min-height:44px}
+  .del{min-width:44px;min-height:44px}
+  .ghost{padding:10px 18px}
+  .toast button{background:none;border:0;color:var(--marker);font-weight:700;padding:6px 4px 6px 14px;text-decoration:underline;text-underline-offset:3px}
+  @media (prefers-reduced-motion:reduce){ *{transition:none!important;animation:none!important} }
+</style>
+</head>
+<body>
+<main>
+  <header class="top">
+    <div>
+      <h1 class="title"><button id="editName" type="button" aria-label="名前を変える"></button></h1>
+    </div>
+    <div class="deadline" id="deadline"></div>
+  </header>
+
+  <div class="count" aria-live="polite">
+    <span class="now" id="now">0</span><span class="of" id="of">/ 18,000字</span>
+  </div>
+  <div class="meta" id="meta"></div>
+
+  <div class="sheets" id="sheets" role="img"></div>
+  <div class="sheets-cap" id="sheetsCap"></div>
+
+  <label class="drop" id="drop">
+    <input type="file" id="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document">
+    <span class="btn">Wordファイルを読み込む</span>
+    <p>ここにドラッグしてもOK（.docx）<br>原稿はこの端末の中だけで読み取り、どこにも送信しません</p>
+    <div class="status" id="status" role="status"></div>
+  </label>
+  <div class="manual">
+    <span>Wordを使わずに字数を入れる</span>
+    <input class="field" id="manualNum" type="number" inputmode="numeric" min="0" placeholder="例 6500">
+    <button class="ghost" id="manualBtn" type="button">記録する</button>
+  </div>
+
+  <section>
+    <h2>章ごと<small id="chFrom"></small></h2>
+    <div id="chapters"></div>
+    <div class="stats" id="stats"></div>
+  </section>
+
+  <section>
+    <h2>先生のコメント<small id="cmCount"></small></h2>
+    <div id="comments"></div>
+  </section>
+
+  <section>
+    <h2>字数の推移<small>読み込むたびに1日1回記録</small></h2>
+    <div class="chart" id="chart"></div>
+  </section>
+
+  <section>
+    <h2>やること<small id="todoCount"></small></h2>
+    <ul class="todo" id="todo"></ul>
+    <form class="add" id="addTodo">
+      <input class="field" id="todoInput" placeholder="やることを追加" aria-label="やることを追加">
+      <button class="ghost" type="submit">追加</button>
+    </form>
+  </section>
+
+  <section>
+    <h2>今日のメモ<small id="memoDate"></small></h2>
+    <textarea class="field" id="memo" placeholder="今日やったこと、次にやること、先生に言われたこと"></textarea>
+    <div class="memos" id="memos"></div>
+  </section>
+
+  <details>
+    <summary>設定</summary>
+    <div class="set">
+      <label>目標字数 <input class="field" id="setTarget" type="number" inputmode="numeric" min="1"></label>
+      <label>提出日 <input class="field" id="setDeadline" type="date" style="width:10.5em"></label>
+      <div class="row">
+        <button class="ghost" id="exportBtn" type="button">データを書き出す</button>
+        <label class="ghost" style="display:inline-block;cursor:pointer">データを読み込む<input type="file" id="importFile" accept="application/json" hidden></label>
+      </div>
+      <p style="margin:0;font-size:.8rem;color:var(--ink-soft)">データはこのブラウザに保存されます。別の端末に移すときは書き出したファイルを読み込んでください。</p>
+      <div class="row"><button class="ghost" id="resetBtn" type="button" style="border-color:var(--warn);color:var(--warn)">すべて消す</button></div>
+    </div>
+  </details>
+
+  <footer>ホーム画面に追加すると、アプリのように使えます</footer>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  const KEY = "sotsuron-tracker-v1";
+  const SHEET = 400;
+  const defaults = () => ({
+    name: "卒論",
+    target: 18000,
+    deadline: "2027-01-18",
+    chars: 0,
+    doc: null,              // {fileName, at, chapters:[{title,chars}], figures, tables, refs}
+    chapterTargets: {},
+    history: [],            // [{date, chars}]
+    todos: ["先行研究をまとめる","実験・調査","データ分析","先生に初稿を見せる","指摘を直す","要旨を書く","提出"].map(t => ({t, done:false})),
+    memos: {}
+  });
+
+  // 保存データ・取り込みファイルを検証して、型の合わない値は既定値に戻す
+  const isObj = v => v !== null && typeof v === "object" && !Array.isArray(v);
+  const isDate = v => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(new Date(v + "T00:00:00"));
+  const num = v => { const n = Number(v); return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0; };
+  const str = (v, max = 2000) => typeof v === "string" ? v.slice(0, max) : "";
+  function normDoc(d){
+    if (!isObj(d)) return null;
+    const arr = v => Array.isArray(v) ? v : [];
+    return {
+      fileName: str(d.fileName, 200), at: num(d.at) || Date.now(), fallback: !!d.fallback,
+      chapters: arr(d.chapters).filter(isObj).map(c => {
+        const title = str(c.title, 300);
+        return {title, key: typeof c.key === "string" ? str(c.key, 320) : (c.pre ? "" : title), nth: num(c.nth) || 1,
+          chars: num(c.chars), lead: num(c.lead), pre: !!c.pre,
+          subs: arr(c.subs).filter(isObj).map(x => ({title: str(x.title, 300), chars: num(x.chars)}))};
+      }),
+      figures: num(d.figures), charts: num(d.charts), tables: num(d.tables), refs: num(d.refs), hasDone: !!d.hasDone,
+      comments: arr(d.comments).filter(isObj).map((c, i) => ({
+        id: str(c.id, 40), author: str(c.author, 200), date: str(c.date, 40), text: str(c.text, 5000), done: !!c.done,
+        anchor: str(c.anchor, 80), chapter: str(c.chapter, 300), chapterKey: typeof c.chapterKey === "string" ? str(c.chapterKey, 320) : null,
+        sub: str(c.sub, 300), order: Number.isFinite(c.order) ? c.order : i,
+        replies: arr(c.replies).filter(isObj).map(r => ({author: str(r.author, 200), date: str(r.date, 40), text: str(r.text, 5000)}))
+      }))
+    };
+  }
+  function normalize(o){
+    const d = defaults();
+    if (!isObj(o)) return d;
+    if (typeof o.name === "string" && o.name.trim()) d.name = o.name.trim().slice(0, 60);
+    if (num(o.target) > 0) d.target = num(o.target);
+    if (isDate(o.deadline)) d.deadline = o.deadline;
+    d.chars = num(o.chars);
+    d.doc = normDoc(o.doc);
+    if (isObj(o.chapterTargets)) for (const [k, v] of Object.entries(o.chapterTargets)) if (num(v) > 0) d.chapterTargets[String(k).slice(0, 320)] = num(v);
+    if (Array.isArray(o.history)) {
+      const byDate = {};
+      o.history.forEach(h => { if (isObj(h) && isDate(h.date)) byDate[h.date] = num(h.chars); });
+      d.history = Object.keys(byDate).sort().map(k => ({date: k, chars: byDate[k]}));
+    }
+    if (Array.isArray(o.todos)) d.todos = o.todos.filter(t => isObj(t) && typeof t.t === "string").map(t => ({t: t.t.slice(0, 300), done: !!t.done}));
+    if (isObj(o.memos)) for (const [k, v] of Object.entries(o.memos)) if (isDate(k) && typeof v === "string") d.memos[k] = v.slice(0, 20000);
+    return d;
+  }
+
+  // 取り込むファイルは、知っている項目の型がひとつでも違えば丸ごと受け付けない（元のデータを守る）
+  function validImport(o){
+    if (!isObj(o)) return false;
+    const rules = {
+      name: v => typeof v === "string", target: v => num(v) > 0 && typeof v === "number", deadline: isDate,
+      chars: v => typeof v === "number" && v >= 0 && Number.isFinite(v), doc: v => v === null || isObj(v),
+      chapterTargets: isObj, memos: isObj,
+      history: v => Array.isArray(v) && v.every(h => isObj(h) && isDate(h.date) && typeof h.chars === "number" && Number.isFinite(h.chars)),
+      todos: v => Array.isArray(v) && v.every(t => isObj(t) && typeof t.t === "string")
+    };
+    const keys = Object.keys(rules).filter(k => k in o);
+    return keys.length > 0 && keys.every(k => rules[k](o[k]));
+  }
+
+  let S;
+  try { S = normalize(JSON.parse(localStorage.getItem(KEY) || "{}")); }
+  catch { S = defaults(); }
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
+
+  const $ = id => document.getElementById(id);
+  const fmt = n => n.toLocaleString("ja-JP");
+  const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; };
+  const parseDate = s => { const [y,m,d] = s.split("-").map(Number); return new Date(y, m-1, d); };
+  const daysLeft = () => Math.ceil((parseDate(S.deadline) - parseDate(today())) / 864e5);
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const toast = (msg, undo) => {
+    const t = $("toast"); t.textContent = msg; t.style.pointerEvents = "none";
+    if (undo) {
+      const b = document.createElement("button"); b.type = "button"; b.textContent = "元に戻す";
+      b.onclick = () => { undo(); t.classList.remove("show"); };
+      t.append(b); t.style.pointerEvents = "auto";
+    }
+    t.classList.add("show"); clearTimeout(toast._t); toast._t = setTimeout(() => { t.classList.remove("show"); t.style.pointerEvents = "none"; }, undo ? 5000 : 2400);
+  };
+
+  /* ---------- 描画 ---------- */
+  function renderTop(){
+    $("editName").textContent = `${S.name}の進み具合`;
+    const d = daysLeft(), dl = $("deadline");
+    const dd = parseDate(S.deadline);
+    const label = `${dd.getMonth()+1}月${dd.getDate()}日(${"日月火水木金土"[dd.getDay()]})提出`;
+    dl.classList.toggle("urgent", d <= 7);
+    dl.innerHTML = d > 0 ? `あと<b>${d}日</b>${label}` : d === 0 ? `<b>今日</b>${label}` : `<b class="past">提出日を過ぎました</b>${label}`;
+  }
+
+  let firstPaint = true;
+  function renderCount(prev){
+    $("now").textContent = fmt(S.chars);
+    $("of").textContent = `/ ${fmt(S.target)}字`;
+    const pct = Math.min(100, S.chars / S.target * 100);
+    const remain = Math.max(0, S.target - S.chars);
+    const d = daysLeft();
+    let m = `${pct.toFixed(1)}% 書けました。`;
+    if (remain === 0) m = `目標達成！ ${fmt(S.chars - S.target)}字オーバーしています。`;
+    else if (d > 0) m += `あと${fmt(remain)}字、1日 <strong>${fmt(Math.ceil(remain / d))}字</strong> のペースで間に合います。`;
+    else m += `あと${fmt(remain)}字です。`;
+    const y = yesterdayDiff();
+    if (y !== null && y !== 0) m += `<br>前回の記録から ${y > 0 ? "+" : ""}${fmt(y)}字`;
+    if (S.doc && S.doc.chapters) {
+      const docTotal = S.doc.chapters.reduce((a, c) => a + c.chars, 0);
+      const ex = S.doc.chapters.filter(c => c.pre && c.key).reduce((a, c) => a + c.chars, 0);
+      if (ex > 0 && docTotal === S.chars) m += `<br><span class="note">参考文献・謝辞・付録の${fmt(ex)}字を含みます（本文だけなら${fmt(S.chars - ex)}字）</span>`;
+    }
+    $("meta").innerHTML = m;
+
+    // 原稿用紙
+    const total = Math.ceil(S.target / SHEET);
+    const shown = Math.max(total, Math.min(Math.ceil(S.chars / SHEET), total * 2));
+    const hidden = Math.max(0, Math.ceil(S.chars / SHEET) - shown);
+    const box = $("sheets");
+    if (box.children.length !== shown) {
+      box.innerHTML = "";
+      for (let i = 0; i < shown; i++) { const s = document.createElement("div"); s.className = "s"; s.innerHTML = "<i></i>"; box.appendChild(s); }
+    }
+    const from = firstPaint ? 0 : (prev ?? S.chars);
+    [...box.children].forEach((s, i) => {
+      const fill = Math.max(0, Math.min(1, (S.chars - i * SHEET) / SHEET));
+      const was = Math.max(0, Math.min(1, (from - i * SHEET) / SHEET));
+      s.classList.toggle("full", fill === 1);
+      s.classList.toggle("over", i >= total);
+      const bar = s.firstChild;
+      if (fill !== was || firstPaint) {
+        // 増えた分だけ順番に塗る
+        const order = Math.max(0, i - Math.floor(from / SHEET));
+        bar.style.transitionDelay = `${Math.min(order, 40) * 35}ms`;
+      } else bar.style.transitionDelay = "0ms";
+      bar.style.height = `${fill * 100}%`;
+    });
+    if (firstPaint) { [...box.children].forEach(s => s.firstChild.style.height = "0%"); requestAnimationFrame(() => requestAnimationFrame(() => { firstPaint = false; renderCount(0); })); }
+    box.setAttribute("aria-label", `400字詰め原稿用紙 ${total}枚のうち ${(S.chars / SHEET).toFixed(1)}枚分`);
+    $("sheetsCap").textContent = `400字詰め原稿用紙で ${(S.chars / SHEET).toFixed(1)} / ${total}枚` + (hidden ? `（表示しきれない分 ＋${fmt(hidden)}枚）` : "");
+  }
+
+  function yesterdayDiff(){
+    const h = S.history;
+    if (h.length < 2) return null;
+    return h[h.length-1].chars - h[h.length-2].chars;
+  }
+
+  const STARTED = 0.05;      // 目標の5%未満なら「まだ書き始め」
+  const openCh = new Set();  // 開いている章（表示中だけ覚える）
+  const chKey = c => c.key ?? c.title;               // v1 のデータは key が無い
+  const nthLabel = c => c.nth > 1 ? `（${c.nth}つ目）` : "";
+
+  function renderChapters(){
+    const box = $("chapters"), st = $("stats");
+    if (!S.doc || !S.doc.chapters.length) {
+      box.innerHTML = `<p class="empty">Wordファイルを読み込むと、見出し1ごとに章の字数が出ます。Wordの「見出し1」スタイルで章タイトルをつけておくと正しく分けられます。</p>`;
+      st.innerHTML = ""; $("chFrom").textContent = ""; return;
+    }
+    const at = new Date(S.doc.at);
+    $("chFrom").textContent = `${S.doc.fileName}（${at.getMonth()+1}/${at.getDate()} ${String(at.getHours()).padStart(2,"0")}:${String(at.getMinutes()).padStart(2,"0")}）`;
+    const real = S.doc.chapters.filter(c => !c.pre);
+    const share = Math.round(S.target / Math.max(1, real.length) / 100) * 100;
+    const cmBy = {};
+    (S.doc.comments || []).forEach(c => { if (!c.done && c.chapterKey != null) cmBy[c.chapterKey] = (cmBy[c.chapterKey] || 0) + 1; });
+    box.innerHTML = `<ul class="chapters">${S.doc.chapters.map((c, i) => {
+      if (c.pre) { const n = cmBy[chKey(c)]; return `<li class="ch pre"><div class="ch-row"><span class="ch-name" style="font-weight:400;color:var(--ink-soft)">${esc(c.title)}${n ? ` <span class="tag cm-tag">コメント${n}</span>` : ""}</span><span class="ch-num"><b>${fmt(c.chars)}</b>字</span></div></li>`; }
+      const k = chKey(c);
+      const tgt = S.chapterTargets[k] || share;
+      const p = Math.min(100, c.chars / tgt * 100);
+      const early = c.chars < tgt * STARTED;
+      const subs = c.subs || [];
+      const open = openCh.has(k);
+      const cm = cmBy[k] ? `<span class="tag cm-tag">コメント${cmBy[k]}</span>` : "";
+      const rows = (c.lead > 0 && subs.length ? `<li class="sub-lead"><span>（節に入る前の文）</span><span><b>${fmt(c.lead)}</b>字</span></li>` : "")
+        + subs.map(s => `<li${len(s.title) === s.chars ? ' class="sub-empty"' : ""}><span>${esc(s.title)}</span><span><b>${fmt(s.chars)}</b>字</span></li>`).join("");
+      return `<li class="ch${early ? " early" : ""}"><div class="ch-row">
+        <button type="button" class="ch-name ch-tog" data-k="${i}" aria-expanded="${open}" aria-controls="sub${i}"><span class="caret" aria-hidden="true"></span><span>${esc(c.title)}${nthLabel(c)}</span>${early ? `<span class="tag early-tag">まだ書き始め</span>` : ""}${cm}</button>
+        <span class="ch-num"><b>${fmt(c.chars)}</b> / <button type="button" data-i="${i}" aria-label="${esc(c.title)}${nthLabel(c)}の目標字数を変える">${fmt(tgt)}</button>字</span></div>
+        <div class="bar ${p >= 100 ? "done" : ""}"><i style="width:${p}%"></i></div>
+        <div class="subs" id="sub${i}"${open ? "" : " hidden"}>${subs.length ? `<ul>${rows}</ul>` : `<p>見出し2はまだありません（箇条書きや本文だけの章です）</p>`}</div></li>`;
+    }).join("")}</ul>`
+      + (S.doc.fallback ? `<p class="hint">Wordの見出しスタイルが見つからなかったので、「第N章」「序章」などで始まる行を章とみなしました。章タイトルにWordの「見出し 1」を付けると、より正確に分けられます。</p>`
+        : !real.length ? `<p class="hint">章が見つかりませんでした。章タイトルにWordの「見出し 1」スタイルを付けると、章ごとの字数が出ます。</p>` : "");
+    box.querySelectorAll("button[data-i]").forEach(b => b.onclick = () => {
+      const c = S.doc.chapters[b.dataset.i], k = chKey(c);
+      const v = prompt(`「${c.title}」${nthLabel(c)}の目標字数（空欄で自動 ${fmt(share)}字に戻ります）`, S.chapterTargets[k] || share);
+      if (v === null) return;
+      const z = v.trim().replace(/[０-９]/g, d => String.fromCharCode(d.charCodeAt(0) - 0xFEE0)).replace(/[,，字]/g, "");
+      if (z === "") delete S.chapterTargets[k];
+      else if (/^\d+$/.test(z) && +z > 0) S.chapterTargets[k] = +z;
+      else { toast("目標字数は数字で入れてください"); return; }
+      save(); renderChapters();
+    });
+    box.querySelectorAll("button[data-k]").forEach(b => b.onclick = () => {
+      const c = S.doc.chapters[b.dataset.k], k = chKey(c), el = $(`sub${b.dataset.k}`);
+      const open = el.hidden;
+      el.hidden = !open; b.setAttribute("aria-expanded", String(open));
+      if (open) openCh.add(k); else openCh.delete(k);
+    });
+    const fig = S.doc.charts ? `${esc(S.doc.figures)}<small>うちグラフ${esc(S.doc.charts)}</small>` : esc(S.doc.figures);
+    st.innerHTML = `<div><b>${real.length}</b>章</div><div><b>${fig}</b>図</div><div><b>${esc(S.doc.tables)}</b>表</div><div><b>${esc(S.doc.refs)}</b>参考文献</div>`;
+  }
+
+  function renderComments(){
+    const box = $("comments"), cnt = $("cmCount");
+    box.textContent = ""; cnt.textContent = "";
+    if (!S.doc) { box.innerHTML = `<p class="empty">Wordファイルを読み込むと、先生がWordに入れたコメントがここに並びます。</p>`; return; }
+    const list = S.doc.comments || [];
+    if (!list.length) { box.innerHTML = `<p class="empty">このファイルにはコメントがありません。</p>`; return; }
+    const undone = list.filter(c => !c.done).length;
+    cnt.textContent = S.doc.hasDone ? `${list.length}件・未対応 ${undone}件` : `${list.length}件`;
+    const chs = S.doc.chapters || [];
+    const chLabel = c => {
+      if (c.chapterKey == null) return "場所不明";
+      const ch = chs.find(x => chKey(x) === c.chapterKey);
+      return ch ? ch.title + nthLabel(ch) : (c.chapter || "");
+    };
+    const md = d => { const t = new Date(d); return isNaN(t) ? "" : `${t.getMonth()+1}/${t.getDate()}`; };
+    const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+    const ul = el("ul", "cms");
+    [...list].sort((a, b) => (a.done - b.done) || (a.order - b.order)).forEach(c => {
+      const li = el("li", "cm" + (c.done ? " done" : ""));
+      const top = el("div", "cm-where");
+      top.append(el("span", "cm-ch", chLabel(c) + (c.sub ? ` ／ ${c.sub}` : "")));
+      top.append(el("span", "tag " + (c.done ? "done-tag" : "todo-tag"), c.done ? "対応済み" : "未対応"));
+      li.append(top);
+      if (c.anchor) { const q = el("div", "cm-anchor"); q.append(el("mark", null, c.anchor)); q.append(document.createTextNode(" へのコメント")); li.append(q); }
+      li.append(el("p", "cm-body", c.text || "（本文なし）"));
+      li.append(el("div", "cm-by", [c.author, md(c.date)].filter(Boolean).join("・")));
+      (c.replies || []).forEach(r => {
+        const rp = el("div", "cm-reply");
+        rp.append(el("p", "cm-body", r.text || ""));
+        rp.append(el("div", "cm-by", "返信 " + [r.author, md(r.date)].filter(Boolean).join("・")));
+        li.append(rp);
+      });
+      ul.append(li);
+    });
+    box.append(ul);
+    if (!S.doc.hasDone) box.append(el("p", "cm-note", "このファイルには「解決済み」の情報が無いため、すべて未対応として表示しています。"));
+  }
+
+  function renderChart(){
+    const box = $("chart"), h = S.history;
+    if (!h.length) { box.innerHTML = `<p class="empty" style="margin:0 4px 8px">まだ記録がありません。読み込むか字数を入れると、ここに線が伸びていきます。</p>`; return; }
+    const W = 400, H = 230, L = 34, R = 8, T = 22, B = 28;
+    const lastD = h[h.length-1].date;
+    const dlIn = S.deadline >= h[0].date;                 // 提出日が最初の記録より後か
+    const endDate = S.deadline > lastD ? S.deadline : lastD;
+    const start = parseDate(h[0].date), end = parseDate(endDate);
+    const span = Math.max(1, (end - start) / 864e5);
+    const maxY = Math.max(S.target, ...h.map(p => p.chars)) * 1.05;
+    const x = d => L + ((parseDate(d) - start) / 864e5) / span * (W - L - R);
+    const y = v => T + (1 - v / maxY) * (H - T - B);
+    let g = "";
+    // 目標線
+    g += `<line x1="${L}" x2="${W-R}" y1="${y(S.target)}" y2="${y(S.target)}" stroke="#2F6B4F" stroke-dasharray="4 4" stroke-width="1.2"/>`;
+    g += `<text x="${W-R}" y="${y(S.target)-6}" text-anchor="end">目標 ${fmt(S.target)}</text>`;
+    // 理想ペース
+    if (dlIn) g += `<line x1="${x(h[0].date)}" y1="${y(h[0].chars)}" x2="${x(S.deadline)}" y2="${y(S.target)}" stroke="#BFD3C6" stroke-width="1.5"/>`;
+    // 縦軸
+    [0, .5, 1].forEach(f => { const v = Math.round(maxY / 1.05 * f / 1000) * 1000; g += `<text x="${L-8}" y="${y(v)+4}" text-anchor="end">${v ? v/1000 + "k" : 0}</text>`; });
+    // 増加分の棒
+    h.forEach((p, i) => { if (!i) return; const dlt = p.chars - h[i-1].chars; if (dlt <= 0) return;
+      const bh = dlt / maxY * (H - T - B); g += `<rect x="${x(p.date)-4}" y="${H-B-bh}" width="8" height="${bh}" fill="#F3D54E" rx="1.5"><title>+${esc(fmt(dlt))}字</title></rect>`; });
+    // 実績線
+    if (h.length > 1) g += `<polyline fill="none" stroke="#1D2B4A" stroke-width="2.5" stroke-linejoin="round" points="${h.map(p => `${x(p.date)},${y(p.chars)}`).join(" ")}"/>`;
+    h.forEach(p => g += `<circle cx="${x(p.date)}" cy="${y(p.chars)}" r="4" fill="#1D2B4A"><title>${esc(p.date)}: ${esc(fmt(p.chars))}字</title></circle>`);
+    // 横軸
+    const md = d => { const t = parseDate(d); return `${t.getMonth()+1}/${t.getDate()}`; };
+    g += `<line x1="${L}" x2="${W-R}" y1="${H-B}" y2="${H-B}" stroke="#BFD3C6"/>`;
+    g += `<text x="${L}" y="${H-10}">${md(h[0].date)}</text><text x="${W-R}" y="${H-10}" text-anchor="end">${endDate === S.deadline ? md(S.deadline) + " 提出" : md(endDate)}</text>`;
+    box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="字数の推移グラフ">${g}</svg><p style="margin:4px 8px 6px;font-size:.78rem;color:var(--ink-soft)">紺の線が実際の字数、薄い線が提出日に間に合うペース、黄色の棒がその日に増えた字数です</p>`;
+  }
+
+  function renderTodos(){
+    const ul = $("todo");
+    ul.innerHTML = S.todos.map((t, i) => `<li class="${t.done ? "done" : ""}"><label><input type="checkbox" data-i="${i}" ${t.done ? "checked" : ""}><span>${esc(t.t)}</span></label><button class="del" type="button" data-d="${i}" aria-label="${esc(t.t)}を消す">×</button></li>`).join("");
+    const done = S.todos.filter(t => t.done).length;
+    $("todoCount").textContent = S.todos.length ? `${done} / ${S.todos.length} 完了` : "";
+    ul.querySelectorAll("input").forEach(c => c.onchange = () => { S.todos[c.dataset.i].done = c.checked; save(); renderTodos(); if (c.checked) toast("おつかれさま！"); });
+    ul.querySelectorAll(".del").forEach(b => b.onclick = () => {
+      const i = +b.dataset.d, [item] = S.todos.splice(i, 1); save(); renderTodos();
+      toast(`「${short(item.t, 12)}」を消しました`, () => { S.todos.splice(Math.min(i, S.todos.length), 0, item); save(); renderTodos(); });
+    });
+  }
+
+  function renderMemo(){
+    const t = today(), d = parseDate(t);
+    $("memoDate").textContent = `${d.getMonth()+1}月${d.getDate()}日`;
+    $("memo").value = S.memos[t] || "";
+    const past = Object.keys(S.memos).filter(k => k !== t && S.memos[k].trim()).sort().reverse().slice(0, 5);
+    $("memos").innerHTML = past.map(k => { const p = parseDate(k); return `<p><time>${p.getMonth()+1}/${p.getDate()}</time>${esc(S.memos[k])}</p>`; }).join("");
+  }
+
+  function renderSettings(){ $("setTarget").value = S.target; $("setDeadline").value = S.deadline; }
+
+  function renderAll(prev){ renderTop(); renderCount(prev); renderChapters(); renderComments(); renderChart(); renderTodos(); renderMemo(); renderSettings(); }
+
+  /* ---------- 記録 ---------- */
+  function record(chars){
+    const prev = S.chars;
+    S.chars = chars;
+    const t = today(), last = S.history[S.history.length - 1];
+    if (last && last.date === t) last.chars = chars; else S.history.push({date: t, chars});
+    save();
+    const before = Math.floor(prev / SHEET), after = Math.floor(chars / SHEET);
+    renderAll(prev);
+    if (prev < S.target && chars >= S.target) toast("目標字数に到達！");
+    else if (after > before) toast(`原稿用紙 ${after - before}枚分 進みました`);
+    return prev;
+  }
+
+  /* ---------- Word 読み込み ---------- */
+  const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+  const W14 = "http://schemas.microsoft.com/office/word/2010/wordml";
+  const W15 = "http://schemas.microsoft.com/office/word/2012/wordml";
+  const len = s => [...s.replace(/\s+/g, "")].length;
+  const REF_RE = /^(参考|引用)?文献(一覧|リスト|目録)?$|^参考資料$|^references?$|^bibliography$|^works cited$/i;
+  const SKIP_RE = /^(参考|引用)?文献(一覧|リスト|目録)?$|^参考資料$|謝辞|付録|^references?$|^bibliography$|^works cited$|^appendix/i;
+  // 見出しの「第1章」「1.」などを外してから判定する
+  const bare = t => t.replace(/^[\s　]*(第[0-9０-９一二三四五六七八九十]+[章部]|[0-9０-９]+[.．、)]?)[\s　]*/, "").trim();
+
+  // mc:Fallback（互換用の重複）を飛ばしながら子孫を順にたどる
+  function walk(node, fn){
+    for (let n = node.firstChild; n; n = n.nextSibling) {
+      if (n.nodeType !== 1 || n.localName === "Fallback") continue;
+      fn(n); walk(n, fn);
+    }
+  }
+  const attr = (el, a) => el.getAttributeNS(W, a) || el.getAttribute("w:" + a) || "";
+  const textOf = node => { let s = ""; walk(node, n => { if (n.localName === "t" && n.namespaceURI === W) s += n.textContent; }); return s; };
+  const short = (s, n = 20) => { s = s.replace(/\s+/g, " ").trim(); return [...s].length > n ? [...s].slice(0, n).join("") + "…" : s; };
+
+  async function parseDocx(file){
+    const zip = await JSZip.loadAsync(file);
+    const docXml = await zip.file("word/document.xml")?.async("string");
+    if (!docXml) throw new Error("Wordの本文が見つかりませんでした。.docx形式で保存したファイルを選んでください。");
+    const stylesXml = await zip.file("word/styles.xml")?.async("string");
+    const P = new DOMParser();
+    const levels = {};
+    if (stylesXml) {
+      const sd = P.parseFromString(stylesXml, "application/xml");
+      for (const st of sd.getElementsByTagNameNS(W, "style")) {
+        const id = attr(st, "styleId");
+        const nm = (attr(st.getElementsByTagNameNS(W, "name")[0] || st, "val")).toLowerCase();
+        let lv = null;
+        const m = nm.match(/^heading\s*(\d)$/) || nm.match(/見出し\s*(\d)/);
+        if (m) lv = +m[1];
+        const ol = st.getElementsByTagNameNS(W, "outlineLvl")[0];
+        if (lv === null && ol) { const v = +attr(ol, "val"); if (v < 9) lv = v + 1; }
+        if (lv !== null && id) levels[id] = lv;
+      }
+    }
+    const doc = P.parseFromString(docXml, "application/xml");
+    const body = doc.getElementsByTagNameNS(W, "body")[0];
+    if (!body) throw new Error("Wordの本文が見つかりませんでした。.docx形式で保存したファイルを選んでください。");
+    const levelOf = p => {
+      const pPr = [...p.childNodes].find(n => n.localName === "pPr");
+      if (!pPr) return null;
+      const ol = [...pPr.childNodes].find(n => n.localName === "outlineLvl");
+      if (ol) { const v = +attr(ol, "val"); if (v < 9) return v + 1; }
+      const ps = [...pPr.childNodes].find(n => n.localName === "pStyle");
+      return ps ? (levels[attr(ps, "val")] ?? null) : null;
+    };
+
+    const blocks = [];
+    const flatten = parent => { for (const n of parent.childNodes) {
+      if (n.nodeType !== 1) continue;
+      if (n.localName === "sdt") { const c = [...n.childNodes].find(x => x.localName === "sdtContent"); if (c) flatten(c); }
+      else if (n.localName === "p" || n.localName === "tbl") blocks.push(n);
+    } };
+    flatten(body);
+
+    // 見出しスタイルが1つも無い文書では「第N章」「序章」などで始まる短い段落を見出し1とみなす
+    const CH_RE = /^[\s\u3000]*(第[0-9０-９一二三四五六七八九十百]+章|序章|終章)/;
+    const fallbackLevel = (p, txt) => {
+      const t = txt.trim();
+      if (!t || [...t].length > 40 || /[。．]$/.test(t)) return null;
+      return CH_RE.test(t) || SKIP_RE.test(bare(t)) ? 1 : null;
+    };
+    const scan = levelFn => {
+      const chapters = [];
+      const seen = {};
+      let cur = {title: "見出しより前（表紙・要旨など）", key: "", chars: 0, lead: 0, pre: true, subs: []};
+      let sub = null;
+      let total = 0, refs = 0, inRefs = false, refLevel = 9;
+      const add = n => { cur.chars += n; total += n; if (sub) sub.chars += n; else cur.lead += n; };
+
+      // コメントの範囲（commentRangeStart〜End）の本文を集める
+      const active = new Map(), anchors = {};
+      const where = () => ({chapter: cur.title, chapterKey: cur.key, sub: sub ? sub.title : ""});
+      const scanComments = node => walk(node, n => {
+        if (n.namespaceURI !== W) return;
+        const ln = n.localName;
+        if (ln === "commentRangeStart") active.set(attr(n, "id"), Object.assign({text: ""}, where()));
+        else if (ln === "t") { for (const a of active.values()) if (a.text.length < 200) a.text += n.textContent; }
+        else if (ln === "commentRangeEnd") { const id = attr(n, "id"); if (active.has(id)) { anchors[id] = active.get(id); active.delete(id); } }
+        else if (ln === "commentReference") { const id = attr(n, "id"); if (!anchors[id] && !active.has(id)) anchors[id] = Object.assign({text: ""}, where()); }
+      });
+      const paraBreak = () => { for (const a of active.values()) if (a.text && !a.text.endsWith(" ")) a.text += " "; };
+
+
+      for (const node of blocks) {
+        if (node.localName === "p") {
+          const txt = textOf(node), n = len(txt), lv = levelFn(node, txt), t = txt.trim();
+          if (lv !== null && n) {
+            if (inRefs && lv <= refLevel) inRefs = false;
+            if (REF_RE.test(bare(t))) { inRefs = true; refLevel = lv; }
+            if (lv === 1) {
+              if (cur.chars || !cur.pre) chapters.push(cur);
+              seen[t] = (seen[t] || 0) + 1;
+              cur = {title: t, key: seen[t] > 1 ? `${t}#${seen[t]}` : t, nth: seen[t], chars: 0, lead: 0, pre: SKIP_RE.test(bare(t)), subs: []};
+              sub = null;
+              cur.chars += n; total += n;     // 章タイトル自体は章の字数に含める
+            } else {
+              if (lv === 2) { sub = {title: t, chars: 0}; cur.subs.push(sub); }
+              add(n);
+            }
+          } else {
+            if (inRefs && n) refs++;
+            add(n);
+          }
+          scanComments(node); paraBreak();
+        } else {
+          for (const p of node.getElementsByTagNameNS(W, "p")) add(len(textOf(p)));
+          scanComments(node); paraBreak();
+        }
+      }
+      if (cur.chars || !cur.pre) chapters.push(cur);
+      return {chapters, total, refs, anchors};
+    };
+    let fallback = false;
+    let R = scan(levelOf);
+    if (!R.chapters.some(c => c.key !== "")) {
+      const F = scan(fallbackLevel);
+      if (F.chapters.some(c => c.key !== "")) { R = F; fallback = true; }
+    }
+    const {chapters, total, refs, anchors} = R;
+
+
+    // 図：画像（a:blip）・グラフ（c:chart / cx:chart）・SmartArt を含む drawing と、古い形式の画像
+    let figures = 0, charts = 0;
+    for (const d of doc.getElementsByTagNameNS(W, "drawing")) {
+      let fb = false; for (let a = d.parentNode; a; a = a.parentNode) if (a.localName === "Fallback") { fb = true; break; }
+      if (fb) continue;
+      let img = false, ch = false;
+      walk(d, n => { if (n.localName === "blip" || n.localName === "relIds") img = true; else if (n.localName === "chart") ch = true; });
+      if (ch) { charts++; figures++; } else if (img) figures++;
+    }
+    for (const v of doc.getElementsByTagNameNS("urn:schemas-microsoft-com:vml", "imagedata")) {
+      let inAlt = false; for (let a = v.parentNode; a; a = a.parentNode) if (a.localName === "AlternateContent") { inAlt = true; break; }
+      if (!inAlt) figures++;
+    }
+    const tables = blocks.filter(n => n.localName === "tbl").length;
+
+    // 先生のコメント
+    const comments = [];
+    let hasDone = false;
+    const cXml = await zip.file("word/comments.xml")?.async("string");
+    if (cXml) {
+      const cd = P.parseFromString(cXml, "application/xml");
+      const ext = {};
+      const eXml = await zip.file("word/commentsExtended.xml")?.async("string");
+      if (eXml) {
+        const ed = P.parseFromString(eXml, "application/xml");
+        for (const e of ed.getElementsByTagNameNS(W15, "commentEx")) {
+          const pid = e.getAttributeNS(W15, "paraId") || e.getAttribute("w15:paraId");
+          if (!pid) continue;
+          ext[pid] = {done: (e.getAttributeNS(W15, "done") || e.getAttribute("w15:done")) === "1", parent: e.getAttributeNS(W15, "paraIdParent") || e.getAttribute("w15:paraIdParent") || ""};
+          hasDone = true;
+        }
+      }
+      const byPara = {};
+      let order = 0;
+      for (const c of cd.getElementsByTagNameNS(W, "comment")) {
+        const id = attr(c, "id");
+        const paras = [...c.getElementsByTagNameNS(W, "p")];
+        const text = paras.map(p => textOf(p)).join("\n").trim();
+        const last = paras[paras.length - 1];
+        const pid = last ? (last.getAttributeNS(W14, "paraId") || last.getAttribute("w14:paraId") || "") : "";
+        const e = ext[pid] || {done: false, parent: ""};
+        const a = anchors[id] || {text: "", chapter: "", chapterKey: null, sub: ""};
+        const item = {id, author: attr(c, "author"), date: attr(c, "date"), text, done: e.done,
+          anchor: short(a.text), chapter: a.chapter, chapterKey: a.chapterKey, sub: a.sub, order: order++, replies: []};
+        if (pid) byPara[pid] = item;
+        if (e.parent && byPara[e.parent]) byPara[e.parent].replies.push({author: item.author, date: item.date, text: item.text});
+        else comments.push(item);
+      }
+    }
+
+    return {total, doc: {fileName: file.name, at: Date.now(), fallback, chapters, figures, charts, tables, refs, comments, hasDone}};
+  }
+
+  async function handleFile(file){
+    const st = $("status");
+    st.className = "status"; st.textContent = "読み込み中…";
+    if (!/\.docx$/i.test(file.name)) { st.className = "status err"; st.textContent = "読み込めるのは .docx ファイルだけです。古い .doc の場合はWordで「.docx」で保存し直してください。"; return; }
+    if (typeof JSZip === "undefined") { st.className = "status err"; st.textContent = "読み込み用の部品を取得できませんでした。インターネットにつないでからもう一度試してください。"; return; }
+    if (handleFile.busy) return;
+    handleFile.busy = true;
+    try {
+      const r = await parseDocx(file);
+      if (S.chars > 0 && r.total < S.chars * 0.7 &&
+          !confirm(`前回の記録（${fmt(S.chars)}字）より大きく減っています（${fmt(r.total)}字）。別のファイルではありませんか？\nこのまま記録しますか？`)) {
+        st.textContent = "記録しませんでした（前回の記録のままです）"; return;
+      }
+      S.doc = r.doc;
+      const prev = record(r.total);
+      const d = r.total - prev;
+      st.textContent = `「${file.name}」を読み込みました（${fmt(r.total)}字${prev && d ? `、${d > 0 ? "+" : ""}${fmt(d)}字` : ""}）`;
+    } catch (e) {
+      st.className = "status err";
+      st.textContent = e.message && /Word|docx/.test(e.message) ? e.message : "ファイルを読み取れませんでした。Wordで開けるか確認して、.docx で保存し直してください。";
+    } finally { handleFile.busy = false; }
+  }
+
+  /* ---------- イベント ---------- */
+  $("file").onchange = e => { const f = e.target.files[0]; if (f) handleFile(f); e.target.value = ""; };
+  const drop = $("drop");
+  ["dragenter","dragover"].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add("over"); }));
+  ["dragleave","drop"].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove("over"); }));
+  drop.addEventListener("drop", e => { const f = e.dataTransfer.files[0]; if (f) handleFile(f); });
+
+  $("manualBtn").onclick = () => {
+    const n = parseInt($("manualNum").value, 10);
+    if (!(n >= 0)) { toast("字数を数字で入れてください"); return; }
+    if (n > S.target * 5 && !confirm(`${fmt(n)}字で記録します。目標の5倍を超えていますが、よろしいですか？`)) return;
+    record(n); $("manualNum").value = ""; toast(`${fmt(n)}字で記録しました`);
+  };
+
+  $("editName").onclick = () => { const v = prompt("名前やタイトル（例：たかしの卒論）", S.name); if (v && v.trim()) { S.name = v.trim().replace(/の進み具合$/, ""); save(); renderTop(); } };
+
+  $("addTodo").onsubmit = e => { e.preventDefault(); const v = $("todoInput").value.trim(); if (!v) return; S.todos.push({t: v, done: false}); $("todoInput").value = ""; save(); renderTodos(); };
+
+  let memoT;
+  $("memo").oninput = e => { clearTimeout(memoT); memoT = setTimeout(() => { S.memos[today()] = e.target.value; save(); }, 400); };
+
+  $("setTarget").onchange = e => { const n = parseInt(e.target.value, 10); if (n > 0) { S.target = n; save(); renderAll(S.chars); } else { toast("目標字数は1以上の数字で入れてください"); renderSettings(); } };
+  $("setDeadline").onchange = e => { if (isDate(e.target.value)) { S.deadline = e.target.value; save(); renderAll(S.chars); } else renderSettings(); };
+
+  $("exportBtn").onclick = () => {
+    const blob = new Blob([JSON.stringify(S, null, 2)], {type: "application/json"});
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `sotsuron-${today()}.json`; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  $("importFile").onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    const old = S;
+    try {
+      const o = JSON.parse(await f.text());
+      if (!validImport(o)) throw new Error("not ours");
+      S = normalize(o);
+      renderAll(S.chars);          // 描画まで成功してから保存する
+      save(); toast("データを読み込みました");
+    } catch {
+      S = old; try { renderAll(S.chars); } catch {}
+      toast("このファイルは読み込めませんでした");
+    }
+    e.target.value = "";
+  };
+  $("resetBtn").onclick = () => { if (confirm("記録・やること・メモをすべて消します。よろしいですか？")) { S = defaults(); save(); renderAll(0); toast("すべて消しました"); } };
+
+  renderAll();
+
+  if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+})();
+</script>
+</body>
+</html>
